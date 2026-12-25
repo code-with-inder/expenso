@@ -2,7 +2,9 @@ export type AccountType = 'student' | 'job';
 export type Role = 'user' | 'admin';
 export type TransactionType = 'income' | 'expense';
 export type Period = 'daily' | 'weekly' | 'monthly' | 'yearly';
-export type Page = 'overview' | 'transactions' | 'analytics' | 'settings' | 'admin';
+export type Page = 'overview' | 'transactions' | 'analytics' | 'savings' | 'loans' | 'settings' | 'admin';
+export type LoanDirection = 'lent' | 'borrowed';
+export type LoanStatus = 'pending' | 'settled';
 
 export interface Profile {
   id: string;
@@ -10,6 +12,8 @@ export interface Profile {
   email: string;
   account_type: AccountType;
   monthly_limit: number;
+  /** Pocket = opening_balance + all income - all expenses - total savings kept aside. */
+  opening_balance?: number;
   role: Role;
   created_at: string;
 }
@@ -22,6 +26,30 @@ export interface Transaction {
   category: string;
   amount: number;
   transaction_date: string; // YYYY-MM-DD
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Loan {
+  id: string;
+  user_id: string;
+  direction: LoanDirection; // lent = I gave money, borrowed = I took money
+  person_name: string;
+  amount: number;
+  loan_date: string; // YYYY-MM-DD
+  note: string | null;
+  status: LoanStatus;
+  settled_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Saving {
+  id: string;
+  user_id: string;
+  amount: number;
+  saving_date: string; // YYYY-MM-DD
   note: string | null;
   created_at: string;
   updated_at: string;
