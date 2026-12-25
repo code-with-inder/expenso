@@ -14,6 +14,7 @@ import {
   type TransactionType,
 } from './lib/types';
 import {
+  addDays,
   bucketsFor,
   categoryBreakdown,
   downloadCSV,
@@ -203,8 +204,8 @@ function Landing({ onLogin, onRegister }: { onLogin: () => void; onRegister: () 
           <p className="eyebrow">Student Account</p>
           <h2>Make pocket money last the whole month</h2>
           <p>
-            Track canteen, transport, fees, books and hostel costs. Set a monthly limit from your pocket money and see
-            your safe daily spending amount before the month runs out.
+            Track canteen, transport, fees, books and hostel costs. Set a monthly limit from your pocket money and
+            always see how much is actually in your pocket, with each day's expenses listed separately.
           </p>
           <button className="btn btn-primary" onClick={onRegister}>
             Create a Student Account
@@ -214,8 +215,8 @@ function Landing({ onLogin, onRegister }: { onLogin: () => void; onRegister: () 
           <p className="eyebrow">Job Account</p>
           <h2>See your salary clearly, not just at month-end</h2>
           <p>
-            Record salary, rent, bills, groceries and family expenses. Check your savings rate and month-end forecast
-            so there are no surprises before payday.
+            Record salary, rent, bills, groceries and family expenses. Keep daily savings and udhaar separate, and
+            see your pocket balance update automatically.
           </p>
           <button className="btn btn-primary" onClick={onRegister}>
             Create a Job Account
@@ -909,15 +910,9 @@ function useInsights(transactions: Transaction[], period: Period, anchor: Date) 
       null,
     );
     const today = new Date();
-    const elapsedEnd = range.end < today ? range.end : today;
-    const elapsedDays = Math.max(1, Math.round((elapsedEnd.getTime() - range.start.getTime()) / 86400000) + 1);
-    const averageDaily = totals.expenses / elapsedDays;
-
     const monthRange = rangeFor('monthly', today);
     const monthTx = transactions.filter((tx) => inRange(tx, monthRange));
     const monthTotals = totalsFor(monthTx);
-    const daysInMonth = monthRange.end.getDate();
-    const forecast = today.getDate() > 0 ? (monthTotals.expenses / today.getDate()) * daysInMonth : 0;
 
     const spendingCard = (p: Period) => {
       const r = rangeFor(p, today);
@@ -931,9 +926,7 @@ function useInsights(transactions: Transaction[], period: Period, anchor: Date) 
       categories,
       topCategory: categories[0] ?? null,
       largest,
-      averageDaily,
       monthTotals,
-      forecast,
       cards: {
         daily: spendingCard('daily'),
         weekly: spendingCard('weekly'),
@@ -986,10 +979,6 @@ function LimitCard({ profile, monthExpenses }: { profile: Profile; monthExpenses
               <strong className={remaining < 0 ? 'text-red' : ''}>{formatPKR(remaining)}</strong>
             </div>
             <div>
-              <small>Safe to spend per day</small>
-              <strong>{formatPKR(Math.max(0, remaining) / daysLeft)}</strong>
-            </div>
-            <div>
               <small>Days left this month</small>
               <strong>{daysLeft}</strong>
             </div>
@@ -1022,14 +1011,27 @@ interface PageProps {
   savingsError: string;
   reloadSavings: () => Promise<void>;
   onOpenSavings: () => void;
+  loans: Loan[];
+  loansLoading: boolean;
+  loansError: string;
+  reloadLoans: () => Promise<void>;
 }
 
 function PocketCard(props: PageProps) {
   const all = totalsFor(props.transactions);
   const opening = Number(props.profile.opening_balance ?? 0);
   const totalSavings = props.savings.reduce((sum, saving) => sum + Number(saving.amount), 0);
-  // Money kept aside as savings is no longer in the pocket.
-  const pocket = opening + all.balance - totalSavings;
+  // Pending udhaar affects the pocket: money you gave out is no longer with
+  // you, money you took is with you. Settled udhaar has no effect, so
+  // marking returned/paid back automatically reverses the pocket change.
+  const pendingLent = props.loans
+    .filter((loan) => loan.direction === 'lent' && loan.status === 'pending')
+    .reduce((sum, loan) => sum + Number(loan.amount), 0);
+  const pendingBorrowed = props.loans
+    .filter((loan) => loan.direction === 'borrowed' && loan.status === 'pending')
+    .reduce((sum, loan) => sum + Number(loan.amount), 0);
+  // Money kept aside as savings is also no longer in the pocket.
+  const pocket = opening + all.balance - totalSavings - pendingLent + pendingBorrowed;
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1046,11 +1048,12 @@ function PocketCard(props: PageProps) {
     setBusy(true);
     setError('');
     // Store an opening balance so pocket = opening + income - expenses
-    // - total savings equals exactly what the user says they have now.
-    // Every expense/saving added later deducts, every income adds.
+    // - total savings - pending udhaar given + pending udhaar taken equals
+    // exactly what the user says they have now. Later expenses, savings and
+    // udhaar given deduct; income and udhaar taken add.
     const { data, error: updateError } = await supabase
       .from('profiles')
-      .update({ opening_balance: desired - all.balance + totalSavings })
+      .update({ opening_balance: desired - all.balance + totalSavings + pendingLent - pendingBorrowed })
       .eq('id', props.profile.id)
       .select()
       .single();
@@ -1074,9 +1077,11 @@ function PocketCard(props: PageProps) {
         <small>In Your Pocket</small>
         <strong className={pocket < 0 ? 'text-red' : ''}>{formatPKR(pocket)}</strong>
         <span className="muted">
-          Expenses deduct from this automatically, income adds to it, and Daily Savings you keep aside also deduct
-          from your pocket. Total income {formatPKR(all.income)} · total expenses {formatPKR(all.expenses)} · total
-          savings kept aside {formatPKR(totalSavings)}
+          Expenses and Daily Savings you keep aside deduct from this automatically, and income adds to it. Pending
+          udhaar also counts: money you gave deducts from your pocket, money you took adds to it, and marking it
+          returned or paid back reverses that. Total income {formatPKR(all.income)} · total expenses{' '}
+          {formatPKR(all.expenses)} · savings kept aside {formatPKR(totalSavings)} · pending udhaar given{' '}
+          {formatPKR(pendingLent)} · pending udhaar taken {formatPKR(pendingBorrowed)}
         </span>
       </div>
       {editing ? (
@@ -1124,12 +1129,98 @@ function PocketCard(props: PageProps) {
   );
 }
 
+function DailyExpenses({
+  transactions,
+  onEdit,
+  onDelete,
+}: {
+  transactions: Transaction[];
+  onEdit: (tx: Transaction) => void;
+  onDelete: (tx: Transaction) => void;
+}) {
+  // Group expenses by day, most recent day first; show the last 7 days
+  // that actually have expenses.
+  const groups = useMemo(() => {
+    const byDay = new Map<string, Transaction[]>();
+    for (const tx of transactions) {
+      if (tx.type !== 'expense') continue;
+      const list = byDay.get(tx.transaction_date) ?? [];
+      list.push(tx);
+      byDay.set(tx.transaction_date, list);
+    }
+    return [...byDay.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .slice(0, 7)
+      .map(([date, items]) => ({
+        date,
+        items: [...items].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        total: items.reduce((sum, tx) => sum + Number(tx.amount), 0),
+      }));
+  }, [transactions]);
+
+  const today = toISODate(new Date());
+  const yesterday = toISODate(addDays(new Date(), -1));
+
+  function dayLabel(date: string): string {
+    if (date === today) return 'Today';
+    if (date === yesterday) return 'Yesterday';
+    return parseISODate(date).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+  }
+
+  return (
+    <section className="card" aria-label="Daily expenses">
+      <div className="card-header">
+        <h3>Daily expenses</h3>
+        <span className="muted">Last 7 days with expenses</span>
+      </div>
+      {groups.length === 0 ? (
+        <div className="empty-state">
+          <p>No expenses yet. Add your first expense and it will show here under its day.</p>
+        </div>
+      ) : (
+        groups.map((group) => (
+          <div key={group.date} className="daily-group">
+            <div className="daily-group-header">
+              <strong>{dayLabel(group.date)}</strong>
+              <span className="muted">
+                {parseISODate(group.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+              </span>
+              <strong className="daily-group-total">Total {formatPKR(group.total)}</strong>
+            </div>
+            <ul className="daily-list">
+              {group.items.map((tx) => (
+                <li key={tx.id} className="daily-item">
+                  <div className="daily-item-main">
+                    <strong>{tx.title}</strong>
+                    <small>
+                      {tx.category}
+                      {tx.note ? ` · ${tx.note}` : ''}
+                    </small>
+                  </div>
+                  <div className="tx-side">
+                    <strong className="text-clay">- {formatPKR(Number(tx.amount))}</strong>
+                    <div className="tx-actions">
+                      <button className="link-button" onClick={() => onEdit(tx)}>
+                        Edit
+                      </button>
+                      <button className="link-button danger" onClick={() => onDelete(tx)}>
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      )}
+    </section>
+  );
+}
+
 function OverviewPage(props: PageProps) {
   const insights = useInsights(props.transactions, props.period, props.anchor);
   const { totals, cards } = insights;
-  const recent = [...insights.periodTx]
-    .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date) || b.created_at.localeCompare(a.created_at))
-    .slice(0, 6);
 
   return (
     <>
@@ -1157,8 +1248,8 @@ function OverviewPage(props: PageProps) {
           <small>Total Savings</small>
           <strong>{formatPKR(props.savings.reduce((sum, saving) => sum + Number(saving.amount), 0))}</strong>
           <span className="muted">
-            Daily Savings are kept separate from expenses, your monthly limit and Udhaar. Adding a saving takes that
-            money out of In Your Pocket; deleting it puts it back.
+            Daily Savings are kept separate from expenses, your monthly limit and Udhaar. Adding a saving deducts that
+            amount from In Your Pocket; deleting it puts it back.
           </span>
         </div>
         <button className="btn btn-primary" onClick={props.onOpenSavings}>
@@ -1235,31 +1326,11 @@ function OverviewPage(props: PageProps) {
               <small>Largest expense</small>
               <strong>{insights.largest ? `${insights.largest.title} · ${formatPKR(Number(insights.largest.amount))}` : '—'}</strong>
             </div>
-            <div>
-              <small>Average spending per day</small>
-              <strong>{formatPKR(insights.averageDaily)}</strong>
-            </div>
-            <div>
-              <small>Month-end forecast</small>
-              <strong>{formatPKR(insights.forecast)}</strong>
-              <span className="muted"> at your current pace</span>
-            </div>
           </div>
         )}
       </section>
 
-      <section className="card">
-        <div className="card-header">
-          <h3>Recent transactions</h3>
-          <span className="muted">{insights.range.label}</span>
-        </div>
-        <TransactionList
-          transactions={recent}
-          onEdit={props.onEdit}
-          onDelete={props.onDelete}
-          emptyText="Nothing here yet for this period."
-        />
-      </section>
+      <DailyExpenses transactions={props.transactions} onEdit={props.onEdit} onDelete={props.onDelete} />
     </>
   );
 }
@@ -1368,10 +1439,6 @@ function AnalyticsPage(props: PageProps) {
           <strong className="text-clay">{formatPKR(insights.totals.expenses)}</strong>
         </div>
         <div className="card kpi">
-          <small>Average per day</small>
-          <strong>{formatPKR(insights.averageDaily)}</strong>
-        </div>
-        <div className="card kpi">
           <small>Savings rate</small>
           <strong>{insights.totals.income > 0 ? `${Math.round(insights.totals.savingsRate)}%` : '—'}</strong>
         </div>
@@ -1405,10 +1472,6 @@ function AnalyticsPage(props: PageProps) {
             <div>
               <small>Largest expense</small>
               <strong>{insights.largest ? formatPKR(Number(insights.largest.amount)) : '—'}</strong>
-            </div>
-            <div>
-              <small>Month-end forecast</small>
-              <strong>{formatPKR(insights.forecast)}</strong>
             </div>
           </div>
         </section>
@@ -1593,9 +1656,19 @@ function SavingsPage({
   );
 }
 
-function LoansPage({ profile }: { profile: Profile }) {
-  const [loans, setLoans] = useState<Loan[]>([]);
-  const [loading, setLoading] = useState(true);
+function LoansPage({
+  profile,
+  loans,
+  loading,
+  loadError,
+  reloadLoans,
+}: {
+  profile: Profile;
+  loans: Loan[];
+  loading: boolean;
+  loadError: string;
+  reloadLoans: () => Promise<void>;
+}) {
   const [error, setError] = useState('');
   const [direction, setDirection] = useState<LoanDirection>('lent');
   const [person, setPerson] = useState('');
@@ -1604,32 +1677,6 @@ function LoansPage({ profile }: { profile: Profile }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<'pending' | 'settled' | 'all'>('pending');
-
-  const load = useCallback(async () => {
-    if (!supabase) return;
-    setLoading(true);
-    const { data, error: loadError } = await supabase
-      .from('loans')
-      .select('*')
-      .eq('user_id', profile.id)
-      .order('loan_date', { ascending: false })
-      .order('created_at', { ascending: false });
-    if (loadError) {
-      setError(
-        /loans|relation|table/i.test(loadError.message)
-          ? 'Udhaar is not set up in the database yet. Run supabase/migrations/002_wallet_loans.sql in Supabase, then refresh.'
-          : loadError.message,
-      );
-    } else {
-      setError('');
-      setLoans((data ?? []) as Loan[]);
-    }
-    setLoading(false);
-  }, [profile.id]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const pendingLent = loans
     .filter((l) => l.direction === 'lent' && l.status === 'pending')
@@ -1667,7 +1714,7 @@ function LoansPage({ profile }: { profile: Profile }) {
     setAmount('');
     setNote('');
     setFilter('pending');
-    await load();
+    await reloadLoans();
   }
 
   async function toggleSettled(loan: Loan) {
@@ -1678,15 +1725,22 @@ function LoansPage({ profile }: { profile: Profile }) {
       .update({ status: settled ? 'settled' : 'pending', settled_at: settled ? new Date().toISOString() : null })
       .eq('id', loan.id);
     if (updateError) setError(updateError.message);
-    else await load();
+    else await reloadLoans();
   }
 
   async function removeLoan(loan: Loan) {
     if (!supabase) return;
-    if (!window.confirm(`Delete this udhaar record for ${loan.person_name} (${formatPKR(Number(loan.amount))})?`)) return;
+    if (
+      !window.confirm(
+        `Delete this udhaar record for ${loan.person_name} (${formatPKR(Number(loan.amount))})?${
+          loan.status === 'pending' ? ' Its effect on In Your Pocket will also be removed.' : ''
+        }`,
+      )
+    )
+      return;
     const { error: deleteError } = await supabase.from('loans').delete().eq('id', loan.id);
     if (deleteError) setError(deleteError.message);
-    else await load();
+    else await reloadLoans();
   }
 
   return (
@@ -1694,7 +1748,11 @@ function LoansPage({ profile }: { profile: Profile }) {
       <div className="page-heading">
         <div>
           <h2>Udhaar</h2>
-          <p className="muted">Money you gave to someone, and money you took from someone — kept separate from your pocket and expenses.</p>
+          <p className="muted">
+            Money you gave to someone, and money you took from someone. Pending udhaar affects In Your Pocket: money
+            you gave deducts from your pocket, money you took adds to it. Marking it returned or paid back reverses
+            that, so your pocket goes back to normal. Udhaar is not counted as an expense or income.
+          </p>
         </div>
       </div>
 
@@ -1761,9 +1819,9 @@ function LoansPage({ profile }: { profile: Profile }) {
             Note (optional)
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. for books, return on Friday" />
           </label>
-          {error && (
+          {(error || loadError) && (
             <p className="form-error" role="alert">
-              {error}
+              {error || loadError}
             </p>
           )}
           <button className="btn btn-primary" disabled={busy}>
@@ -2067,6 +2125,9 @@ function AppShell({
   const [savings, setSavings] = useState<Saving[]>([]);
   const [savingsLoading, setSavingsLoading] = useState(true);
   const [savingsError, setSavingsError] = useState('');
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [loansLoading, setLoansLoading] = useState(true);
+  const [loansError, setLoansError] = useState('');
 
   const reloadSavings = useCallback(async () => {
     if (!supabase) {
@@ -2094,9 +2155,38 @@ function AppShell({
     setSavingsLoading(false);
   }, [profile.id]);
 
+  // Loans live at App level (like savings) so Overview's In Your Pocket can
+  // include pending udhaar: given deducts, taken adds, settled is neutral.
+  const reloadLoans = useCallback(async () => {
+    if (!supabase) {
+      setLoansLoading(false);
+      return;
+    }
+    setLoansLoading(true);
+    const { data, error: loadError } = await supabase
+      .from('loans')
+      .select('*')
+      .eq('user_id', profile.id)
+      .order('loan_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (loadError) {
+      setLoans([]);
+      setLoansError(
+        /loans|relation|table/i.test(loadError.message)
+          ? 'Udhaar is not set up in the database yet. Run supabase/migrations/002_wallet_loans.sql in Supabase, then refresh.'
+          : loadError.message,
+      );
+    } else {
+      setLoansError('');
+      setLoans((data ?? []) as Loan[]);
+    }
+    setLoansLoading(false);
+  }, [profile.id]);
+
   useEffect(() => {
     void reloadSavings();
-  }, [reloadSavings]);
+    void reloadLoans();
+  }, [reloadSavings, reloadLoans]);
 
   const nav: { value: Page; label: string }[] = [
     { value: 'overview', label: 'Overview' },
@@ -2145,6 +2235,10 @@ function AppShell({
     savingsError,
     reloadSavings,
     onOpenSavings: () => setPage('savings'),
+    loans,
+    loansLoading,
+    loansError,
+    reloadLoans,
   };
 
   return (
@@ -2188,7 +2282,15 @@ function AppShell({
             reloadSavings={reloadSavings}
           />
         )}
-        {page === 'loans' && <LoansPage profile={profile} />}
+        {page === 'loans' && (
+          <LoansPage
+            profile={profile}
+            loans={loans}
+            loading={loansLoading}
+            loadError={loansError}
+            reloadLoans={reloadLoans}
+          />
+        )}
         {page === 'settings' && (
           <SettingsPage profile={profile} onProfileChange={onProfileChange} onSignOut={onSignOut} />
         )}

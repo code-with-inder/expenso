@@ -928,7 +928,7 @@ h3 {
 }
 
 .insight-grid.compact {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
 }
 
 .empty-state {
@@ -1346,3 +1346,27 @@ th {
 .savings-summary-main strong { font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.05; color: var(--forest-dark, #174c3a); }
 .bottom-nav { overflow-x: auto; }
 .bottom-nav button { min-width: 0; white-space: nowrap; font-size: 0.78rem; padding-inline: 0.35rem; }
+
+
+/* Daily expenses (Overview): one block per day, day total in the header */
+.daily-group { padding: 0.9rem 0 0.2rem; border-top: 1px solid var(--sage-soft); }
+.daily-group:first-of-type { border-top: none; padding-top: 0.2rem; }
+.daily-group-header {
+  display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap;
+  padding-bottom: 0.45rem;
+}
+.daily-group-header > strong:first-child { color: var(--forest-dark); font-size: 1.02rem; }
+.daily-group-total { margin-left: auto; color: var(--forest-dark); white-space: nowrap; }
+.daily-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.daily-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  padding: 0.6rem 0; border-top: 1px dashed var(--sage-soft);
+}
+.daily-item-main { min-width: 0; }
+.daily-item-main strong { display: block; overflow-wrap: anywhere; }
+.daily-item-main small { display: block; color: var(--muted); }
+@media (max-width: 560px) {
+  .daily-group-header { gap: 0.4rem; }
+  .daily-item { gap: 0.7rem; padding: 0.55rem 0; }
+  .daily-item .tx-side strong { white-space: nowrap; }
+}
