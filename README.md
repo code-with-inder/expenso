@@ -18,18 +18,27 @@ accounts.
 - Daily / Weekly / Monthly / Yearly views with totals and graphs
 - Monthly limit with an 80% warning and a clear
   "You have crossed your monthly limit" alert
-- Balance, savings rate, remaining budget, safe daily spending,
-  top category, largest expense, average daily spending, month-end forecast
+- Balance, savings rate, remaining monthly budget, top category and
+  largest expense (no per-day spending forecast)
 - **In Your Pocket** balance on Overview: set the amount you have right now
-  (e.g. Rs 3,163); every expense deducts from it and income adds to it
+  (e.g. Rs 3,163); every expense deducts from it and income adds to it.
+  **Daily expenses** list below it: each day separate, every item with its
+  name/category and price, and that day's total in the day header (last 7
+  days that have expenses, today on top)
 - **Daily Savings** section: add a saving amount + date + note, see
   **Total Savings** prominently (also on Overview), full history and delete.
   Kept separate from expenses, the monthly limit and Udhaar. Adding a saving
   deducts it from In Your Pocket (money kept aside); deleting an entry puts
-  it back. Pocket = opening balance + income − expenses − total savings
+  it back
 - **Udhaar** section: money you gave to someone / took from someone, with
   person name, amount, date and note, mark returned or paid back, and
-  pending totals (kept separate from pocket/expenses)
+  pending totals. Pending udhaar affects In Your Pocket — money given
+  deducts from the pocket, money taken adds to it, and marking it
+  returned/paid back reverses that (settled udhaar has no pocket effect).
+  Pocket = opening balance + income − expenses − total savings
+  − pending udhaar given + pending udhaar taken
+- **Installable PWA**: web app manifest + icons + basic offline app shell
+  (service worker), ready to wrap as an Android app (see Play Store below)
 - CSV export
 - Owner-only Admin dashboard: total users, student/job counts, transaction
   totals, and a users table (name, email, account type, limit, joined date,
@@ -170,7 +179,8 @@ promote themselves — a database trigger blocks role changes by non-admins.
 ```
 expenso-live/
 ├── index.html
-├── public/                  # favicon, robots.txt
+├── public/                  # favicon, robots.txt, manifest.webmanifest,
+│                            # sw.js (offline shell), icons/ (PWA icons)
 ├── src/
 │   ├── App.tsx              # landing, auth, dashboard, analytics, admin
 │   ├── index.css            # natural green/cream design system
@@ -190,9 +200,42 @@ expenso-live/
 └── netlify.toml
 ```
 
-## Future: Android app
+## Play Store (Android) — next steps
 
-The same Supabase backend can power a future Android app (for example with
-React Native / Expo, or by wrapping this web app). Users would log in with the
-same email and see the same data, because everything already lives in the
-cloud database — no data migration needed.
+Expenso is now an installable **PWA** (`public/manifest.webmanifest`, icons in
+`public/icons/`, offline app shell in `public/sw.js`, theme colour in
+`index.html`). That is the preparation needed to ship it on Google Play as a
+**Trusted Web Activity (TWA)** — a thin Android wrapper around the live site,
+so the same Supabase backend and accounts keep working with no data
+migration. Nothing has been submitted and no account/payment has been made.
+
+When you are ready, the steps are:
+
+1. **Google Play developer account** — register at
+   [play.google.com/console](https://play.google.com/console) with your own
+   Google account. Google charges a **one-time $25 registration fee**
+   (paid by you, once, not per app). Identity verification may be required.
+2. **Build a signed Android App Bundle (.aab)** — easiest route is
+   [PWABuilder](https://www.pwabuilder.com): enter the live site URL, choose
+   the Android/TWA package, and let it generate the signed `.aab` plus the
+   signing key. **Keep that signing key file safe** — losing it means you
+   cannot update the app. (Alternative: Bubblewrap CLI from Google.)
+3. **Digital Asset Links** — PWABuilder/Bubblewrap gives you an
+   `assetlinks.json` file; host it on the live site at
+   `/.well-known/assetlinks.json` so the app opens full-screen without a
+   browser bar.
+4. **Privacy policy URL** — Play requires a public privacy-policy page
+   (what data is collected: email/account + the expenses users enter, stored
+   in Supabase; no bank connection). A simple page on the live site works.
+5. **Store listing assets** — app icon (512×512, already in
+   `public/icons/icon-512.png`), feature graphic (1024×500), and at least
+   2 phone screenshots of the app, plus short/full descriptions and the
+   Data safety form in Play Console.
+6. **Submit for review** — upload the `.aab` in Play Console, complete the
+   content rating and target-audience forms, and send for review. New
+   personal developer accounts may also need a closed test with testers
+   before production release — Play Console will show the exact requirement.
+
+After that, website updates deploy as usual (Vercel) and the Android app
+shows the new version automatically, because it loads the live site; only
+wrapper changes (icon, name, permissions) need a new `.aab` upload.

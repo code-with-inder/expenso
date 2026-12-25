@@ -12,7 +12,7 @@ export interface Profile {
   email: string;
   account_type: AccountType;
   monthly_limit: number;
-  /** Pocket = opening_balance + all income - all expenses - total savings kept aside. */
+  /** Pocket = opening_balance + income - expenses - total savings - pending udhaar given + pending udhaar taken. */
   opening_balance?: number;
   role: Role;
   created_at: string;
