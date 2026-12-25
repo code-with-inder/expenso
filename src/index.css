@@ -1310,3 +1310,39 @@ th {
     grid-template-columns: 1fr;
   }
 }
+
+/* Pocket balance + udhaar */
+.pocket-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.2rem;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, var(--forest, #174c3a), #1f6a4d);
+  color: #fff;
+}
+.pocket-main { display: grid; gap: 0.25rem; min-width: min(100%, 320px); }
+.pocket-main small { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.85; }
+.pocket-main strong { font-size: clamp(2rem, 6vw, 3rem); line-height: 1.05; }
+.pocket-main .muted { color: rgba(255,255,255,0.82); }
+.pocket-card .btn-outline { background: #fff; }
+.pocket-form { display: grid; gap: 0.8rem; min-width: min(100%, 320px); }
+.pocket-form label { display: grid; gap: 0.4rem; font-weight: 650; }
+.pocket-actions { display: flex; gap: 0.7rem; flex-wrap: wrap; }
+.loan-direction { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+
+/* Daily Savings */
+.savings-summary-card, .savings-total-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.2rem;
+  flex-wrap: wrap;
+  background: linear-gradient(135deg, #fff8ec, var(--sage-soft, #e7efe4));
+  border: 1px solid var(--border);
+}
+.savings-summary-main { display: grid; gap: 0.25rem; min-width: min(100%, 320px); }
+.savings-summary-main small { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.savings-summary-main strong { font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.05; color: var(--forest-dark, #174c3a); }
+.bottom-nav { overflow-x: auto; }
+.bottom-nav button { min-width: 0; white-space: nowrap; font-size: 0.78rem; padding-inline: 0.35rem; }

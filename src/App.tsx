@@ -4,9 +4,12 @@ import { supabase } from './lib/supabase';
 import {
   categoriesFor,
   type AccountType,
+  type Loan,
+  type LoanDirection,
   type Page,
   type Period,
   type Profile,
+  type Saving,
   type Transaction,
   type TransactionType,
 } from './lib/types';
@@ -1013,6 +1016,112 @@ interface PageProps {
   onAdd: (type: TransactionType) => void;
   onEdit: (tx: Transaction) => void;
   onDelete: (tx: Transaction) => void;
+  onProfileChange: (profile: Profile) => void;
+  savings: Saving[];
+  savingsLoading: boolean;
+  savingsError: string;
+  reloadSavings: () => Promise<void>;
+  onOpenSavings: () => void;
+}
+
+function PocketCard(props: PageProps) {
+  const all = totalsFor(props.transactions);
+  const opening = Number(props.profile.opening_balance ?? 0);
+  const totalSavings = props.savings.reduce((sum, saving) => sum + Number(saving.amount), 0);
+  // Money kept aside as savings is no longer in the pocket.
+  const pocket = opening + all.balance - totalSavings;
+  const [editing, setEditing] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase) return;
+    const desired = Number(amount);
+    if (!Number.isFinite(desired) || desired < 0) {
+      setError('Enter the amount you have right now, for example 3163.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    // Store an opening balance so pocket = opening + income - expenses
+    // - total savings equals exactly what the user says they have now.
+    // Every expense/saving added later deducts, every income adds.
+    const { data, error: updateError } = await supabase
+      .from('profiles')
+      .update({ opening_balance: desired - all.balance + totalSavings })
+      .eq('id', props.profile.id)
+      .select()
+      .single();
+    setBusy(false);
+    if (updateError) {
+      setError(
+        /opening_balance|column/i.test(updateError.message)
+          ? 'Pocket balance is not set up in the database yet. Run supabase/migrations/002_wallet_loans.sql in Supabase, then try again.'
+          : updateError.message,
+      );
+      return;
+    }
+    props.onProfileChange(data as Profile);
+    setEditing(false);
+    setAmount('');
+  }
+
+  return (
+    <section className="card pocket-card" aria-label="In your pocket">
+      <div className="pocket-main">
+        <small>In Your Pocket</small>
+        <strong className={pocket < 0 ? 'text-red' : ''}>{formatPKR(pocket)}</strong>
+        <span className="muted">
+          Expenses deduct from this automatically, income adds to it, and Daily Savings you keep aside also deduct
+          from your pocket. Total income {formatPKR(all.income)} · total expenses {formatPKR(all.expenses)} · total
+          savings kept aside {formatPKR(totalSavings)}
+        </span>
+      </div>
+      {editing ? (
+        <form onSubmit={handleSubmit} className="pocket-form">
+          <label>
+            Amount in your pocket right now (PKR)
+            <input
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              placeholder="e.g. 3163"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              autoFocus
+              required
+            />
+          </label>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="pocket-actions">
+            <button className="btn btn-primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Set pocket amount'}
+            </button>
+            <button type="button" className="btn btn-outline" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button
+          className="btn btn-outline"
+          onClick={() => {
+            setAmount(String(Math.max(0, Math.round(pocket))));
+            setEditing(true);
+          }}
+        >
+          Set pocket amount
+        </button>
+      )}
+    </section>
+  );
 }
 
 function OverviewPage(props: PageProps) {
@@ -1040,6 +1149,22 @@ function OverviewPage(props: PageProps) {
           </button>
         </div>
       </div>
+
+      <PocketCard {...props} />
+
+      <section className="card savings-summary-card" aria-label="Total savings">
+        <div className="savings-summary-main">
+          <small>Total Savings</small>
+          <strong>{formatPKR(props.savings.reduce((sum, saving) => sum + Number(saving.amount), 0))}</strong>
+          <span className="muted">
+            Daily Savings are kept separate from expenses, your monthly limit and Udhaar. Adding a saving takes that
+            money out of In Your Pocket; deleting it puts it back.
+          </span>
+        </div>
+        <button className="btn btn-primary" onClick={props.onOpenSavings}>
+          + Add daily saving
+        </button>
+      </section>
 
       <PeriodSelector period={props.period} setPeriod={props.setPeriod} anchor={props.anchor} setAnchor={props.setAnchor} />
 
@@ -1292,6 +1417,427 @@ function AnalyticsPage(props: PageProps) {
   );
 }
 
+function SavingsPage({
+  profile,
+  savings,
+  loading,
+  loadError,
+  reloadSavings,
+}: {
+  profile: Profile;
+  savings: Saving[];
+  loading: boolean;
+  loadError: string;
+  reloadSavings: () => Promise<void>;
+}) {
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(toISODate(new Date()));
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const totalSavings = savings.reduce((sum, saving) => sum + Number(saving.amount), 0);
+  const today = toISODate(new Date());
+  const savedToday = savings
+    .filter((saving) => saving.saving_date === today)
+    .reduce((sum, saving) => sum + Number(saving.amount), 0);
+  const thisMonth = today.slice(0, 7);
+  const savedThisMonth = savings
+    .filter((saving) => saving.saving_date.startsWith(thisMonth))
+    .reduce((sum, saving) => sum + Number(saving.amount), 0);
+
+  function friendlyError(message: string) {
+    return /savings|relation|table/i.test(message)
+      ? 'Daily Savings is not set up in the database yet. Run supabase/migrations/002_wallet_loans.sql in Supabase, then refresh.'
+      : message;
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase) return;
+    const value = Number(amount);
+    if (!Number.isFinite(value) || value <= 0) {
+      setError('Enter a saving amount greater than 0.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const { error: insertError } = await supabase.from('savings').insert({
+      user_id: profile.id,
+      amount: value,
+      saving_date: date,
+      note: note.trim() || null,
+    });
+    setBusy(false);
+    if (insertError) {
+      setError(friendlyError(insertError.message));
+      return;
+    }
+    setAmount('');
+    setNote('');
+    await reloadSavings();
+  }
+
+  async function removeSaving(saving: Saving) {
+    if (!supabase) return;
+    if (
+      !window.confirm(
+        `Delete this saving of ${formatPKR(Number(saving.amount))}? That amount will go back into In Your Pocket.`,
+      )
+    ) {
+      return;
+    }
+    const { error: deleteError } = await supabase.from('savings').delete().eq('id', saving.id);
+    if (deleteError) setError(friendlyError(deleteError.message));
+    else await reloadSavings();
+  }
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h2>Daily Savings</h2>
+          <p className="muted">
+            Money you keep aside each day — separate from expenses, your monthly limit and Udhaar. Adding a saving
+            deducts it from In Your Pocket; deleting an entry puts it back.
+          </p>
+        </div>
+      </div>
+
+      <section className="card savings-total-card" aria-label="Total savings">
+        <div className="savings-summary-main">
+          <small>Total Savings</small>
+          <strong>{formatPKR(totalSavings)}</strong>
+          <span className="muted">
+            Saved today {formatPKR(savedToday)} · saved this month {formatPKR(savedThisMonth)} · {savings.length}{' '}
+            {savings.length === 1 ? 'entry' : 'entries'}
+          </span>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h3>Add daily saving</h3>
+        </div>
+        <form onSubmit={handleSubmit} className="form">
+          <label>
+            Amount saved (PKR)
+            <input
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="e.g. 100"
+              required
+            />
+          </label>
+          <label>
+            Date
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          </label>
+          <label>
+            Note (optional)
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. gullak, for a new phone" />
+          </label>
+          {(error || loadError) && (
+            <p className="form-error" role="alert">
+              {error || loadError}
+            </p>
+          )}
+          <button className="btn btn-primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save daily saving'}
+          </button>
+        </form>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h3>Savings history</h3>
+          <span className="muted">Total {formatPKR(totalSavings)}</span>
+        </div>
+        {loading ? (
+          <p className="muted">Loading savings…</p>
+        ) : savings.length === 0 ? (
+          <div className="empty-state">
+            <p>No savings yet. Add your first daily saving above.</p>
+          </div>
+        ) : (
+          <ul className="tx-list">
+            {savings.map((saving) => (
+              <li key={saving.id} className="tx-item">
+                <div className="tx-main">
+                  <span className="tx-badge income">Save</span>
+                  <div>
+                    <strong>{saving.note || 'Daily saving'}</strong>
+                    <small>
+                      {parseISODate(saving.saving_date).toLocaleDateString('en-GB')} · kept aside from your pocket
+                    </small>
+                  </div>
+                </div>
+                <div className="tx-side">
+                  <strong className="text-green">{formatPKR(Number(saving.amount))}</strong>
+                  <div className="tx-actions">
+                    <button type="button" className="link-button" onClick={() => void removeSaving(saving)}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
+function LoansPage({ profile }: { profile: Profile }) {
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [direction, setDirection] = useState<LoanDirection>('lent');
+  const [person, setPerson] = useState('');
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(toISODate(new Date()));
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<'pending' | 'settled' | 'all'>('pending');
+
+  const load = useCallback(async () => {
+    if (!supabase) return;
+    setLoading(true);
+    const { data, error: loadError } = await supabase
+      .from('loans')
+      .select('*')
+      .eq('user_id', profile.id)
+      .order('loan_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (loadError) {
+      setError(
+        /loans|relation|table/i.test(loadError.message)
+          ? 'Udhaar is not set up in the database yet. Run supabase/migrations/002_wallet_loans.sql in Supabase, then refresh.'
+          : loadError.message,
+      );
+    } else {
+      setError('');
+      setLoans((data ?? []) as Loan[]);
+    }
+    setLoading(false);
+  }, [profile.id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const pendingLent = loans
+    .filter((l) => l.direction === 'lent' && l.status === 'pending')
+    .reduce((sum, l) => sum + Number(l.amount), 0);
+  const pendingBorrowed = loans
+    .filter((l) => l.direction === 'borrowed' && l.status === 'pending')
+    .reduce((sum, l) => sum + Number(l.amount), 0);
+  const visible = loans.filter((l) => filter === 'all' || l.status === filter);
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase) return;
+    const value = Number(amount);
+    if (!person.trim() || !Number.isFinite(value) || value <= 0) {
+      setError('Enter the person name and an amount greater than 0.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const { error: insertError } = await supabase.from('loans').insert({
+      user_id: profile.id,
+      direction,
+      person_name: person.trim(),
+      amount: value,
+      loan_date: date,
+      note: note.trim() || null,
+      status: 'pending',
+    });
+    setBusy(false);
+    if (insertError) {
+      setError(insertError.message);
+      return;
+    }
+    setPerson('');
+    setAmount('');
+    setNote('');
+    setFilter('pending');
+    await load();
+  }
+
+  async function toggleSettled(loan: Loan) {
+    if (!supabase) return;
+    const settled = loan.status === 'pending';
+    const { error: updateError } = await supabase
+      .from('loans')
+      .update({ status: settled ? 'settled' : 'pending', settled_at: settled ? new Date().toISOString() : null })
+      .eq('id', loan.id);
+    if (updateError) setError(updateError.message);
+    else await load();
+  }
+
+  async function removeLoan(loan: Loan) {
+    if (!supabase) return;
+    if (!window.confirm(`Delete this udhaar record for ${loan.person_name} (${formatPKR(Number(loan.amount))})?`)) return;
+    const { error: deleteError } = await supabase.from('loans').delete().eq('id', loan.id);
+    if (deleteError) setError(deleteError.message);
+    else await load();
+  }
+
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <h2>Udhaar</h2>
+          <p className="muted">Money you gave to someone, and money you took from someone — kept separate from your pocket and expenses.</p>
+        </div>
+      </div>
+
+      <section className="kpi-grid" aria-label="Udhaar totals">
+        <div className="card kpi">
+          <small>Pending — people owe you</small>
+          <strong className="text-green">{formatPKR(pendingLent)}</strong>
+        </div>
+        <div className="card kpi">
+          <small>Pending — you owe people</small>
+          <strong className="text-clay">{formatPKR(pendingBorrowed)}</strong>
+        </div>
+        <div className="card kpi">
+          <small>Net udhaar</small>
+          <strong className={pendingLent - pendingBorrowed < 0 ? 'text-red' : ''}>
+            {formatPKR(pendingLent - pendingBorrowed)}
+          </strong>
+        </div>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h3>Add udhaar</h3>
+        </div>
+        <form onSubmit={handleSubmit} className="form">
+          <div className="loan-direction" role="group" aria-label="Loan direction">
+            <button
+              type="button"
+              className={direction === 'lent' ? 'btn btn-primary' : 'btn btn-outline'}
+              onClick={() => setDirection('lent')}
+            >
+              I gave money
+            </button>
+            <button
+              type="button"
+              className={direction === 'borrowed' ? 'btn btn-primary' : 'btn btn-outline'}
+              onClick={() => setDirection('borrowed')}
+            >
+              I took money
+            </button>
+          </div>
+          <label>
+            Person name
+            <input value={person} onChange={(e) => setPerson(e.target.value)} placeholder="e.g. Ahmed" required />
+          </label>
+          <label>
+            Amount (PKR)
+            <input
+              type="number"
+              min="1"
+              step="1"
+              inputMode="numeric"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="e.g. 500"
+              required
+            />
+          </label>
+          <label>
+            Date
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
+          </label>
+          <label>
+            Note (optional)
+            <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. for books, return on Friday" />
+          </label>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn btn-primary" disabled={busy}>
+            {busy ? 'Saving…' : direction === 'lent' ? 'Save — I gave money' : 'Save — I took money'}
+          </button>
+        </form>
+      </section>
+
+      <section className="card">
+        <div className="card-header">
+          <h3>Udhaar records</h3>
+          <div className="loan-direction" role="group" aria-label="Filter loans">
+            {(['pending', 'settled', 'all'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={filter === value ? 'btn btn-primary' : 'btn btn-outline'}
+                onClick={() => setFilter(value)}
+              >
+                {value === 'pending' ? 'Pending' : value === 'settled' ? 'Settled' : 'All'}
+              </button>
+            ))}
+          </div>
+        </div>
+        {loading ? (
+          <p className="muted">Loading udhaar…</p>
+        ) : visible.length === 0 ? (
+          <div className="empty-state">
+            <p>{filter === 'pending' ? 'No pending udhaar. Add one above when you give or take money.' : 'Nothing here yet.'}</p>
+          </div>
+        ) : (
+          <ul className="tx-list">
+            {visible.map((loan) => (
+              <li key={loan.id} className="tx-item">
+                <div className="tx-main">
+                  <span className={`tx-badge ${loan.direction === 'lent' ? 'income' : 'expense'}`}>
+                    {loan.direction === 'lent' ? 'Gave' : 'Took'}
+                  </span>
+                  <div>
+                    <strong>{loan.person_name}</strong>
+                    <small>
+                      {loan.direction === 'lent' ? 'You gave' : 'You took'} ·{' '}
+                      {parseISODate(loan.loan_date).toLocaleDateString('en-GB')}
+                      {loan.note ? ` · ${loan.note}` : ''}
+                      {loan.status === 'settled' ? ' · Settled' : ' · Pending'}
+                    </small>
+                  </div>
+                </div>
+                <div className="tx-side">
+                  <strong className={loan.direction === 'lent' ? 'text-green' : 'text-clay'}>
+                    {formatPKR(Number(loan.amount))}
+                  </strong>
+                  <div className="tx-actions">
+                    <button type="button" className="link-button" onClick={() => void toggleSettled(loan)}>
+                      {loan.status === 'pending'
+                        ? loan.direction === 'lent'
+                          ? 'Mark returned'
+                          : 'Mark paid back'
+                        : 'Reopen'}
+                    </button>
+                    <button type="button" className="link-button" onClick={() => void removeLoan(loan)}>
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}
+
 function SettingsPage({
   profile,
   onProfileChange,
@@ -1518,11 +2064,46 @@ function AppShell({
   const [anchor, setAnchor] = useState(new Date());
   const [modal, setModal] = useState<{ editing: Transaction | null; defaultType: TransactionType } | null>(null);
   const [actionError, setActionError] = useState('');
+  const [savings, setSavings] = useState<Saving[]>([]);
+  const [savingsLoading, setSavingsLoading] = useState(true);
+  const [savingsError, setSavingsError] = useState('');
+
+  const reloadSavings = useCallback(async () => {
+    if (!supabase) {
+      setSavingsLoading(false);
+      return;
+    }
+    setSavingsLoading(true);
+    const { data, error: loadError } = await supabase
+      .from('savings')
+      .select('*')
+      .eq('user_id', profile.id)
+      .order('saving_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (loadError) {
+      setSavings([]);
+      setSavingsError(
+        /savings|relation|table/i.test(loadError.message)
+          ? 'Daily Savings is not set up in the database yet. Run supabase/migrations/002_wallet_loans.sql in Supabase, then refresh.'
+          : loadError.message,
+      );
+    } else {
+      setSavingsError('');
+      setSavings((data ?? []) as Saving[]);
+    }
+    setSavingsLoading(false);
+  }, [profile.id]);
+
+  useEffect(() => {
+    void reloadSavings();
+  }, [reloadSavings]);
 
   const nav: { value: Page; label: string }[] = [
     { value: 'overview', label: 'Overview' },
     { value: 'transactions', label: 'Transactions' },
     { value: 'analytics', label: 'Analytics' },
+    { value: 'savings', label: 'Savings' },
+    { value: 'loans', label: 'Udhaar' },
     { value: 'settings', label: 'Settings' },
     ...(profile.role === 'admin' ? [{ value: 'admin' as Page, label: 'Admin' }] : []),
   ];
@@ -1558,6 +2139,12 @@ function AppShell({
     onAdd: (type) => setModal({ editing: null, defaultType: type }),
     onEdit: (tx) => setModal({ editing: tx, defaultType: tx.type }),
     onDelete: deleteTransaction,
+    onProfileChange,
+    savings,
+    savingsLoading,
+    savingsError,
+    reloadSavings,
+    onOpenSavings: () => setPage('savings'),
   };
 
   return (
@@ -1592,6 +2179,16 @@ function AppShell({
         {page === 'overview' && <OverviewPage {...pageProps} />}
         {page === 'transactions' && <TransactionsPage {...pageProps} />}
         {page === 'analytics' && <AnalyticsPage {...pageProps} />}
+        {page === 'savings' && (
+          <SavingsPage
+            profile={profile}
+            savings={savings}
+            loading={savingsLoading}
+            loadError={savingsError}
+            reloadSavings={reloadSavings}
+          />
+        )}
+        {page === 'loans' && <LoansPage profile={profile} />}
         {page === 'settings' && (
           <SettingsPage profile={profile} onProfileChange={onProfileChange} onSignOut={onSignOut} />
         )}
