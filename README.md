@@ -20,6 +20,16 @@ accounts.
   "You have crossed your monthly limit" alert
 - Balance, savings rate, remaining budget, safe daily spending,
   top category, largest expense, average daily spending, month-end forecast
+- **In Your Pocket** balance on Overview: set the amount you have right now
+  (e.g. Rs 3,163); every expense deducts from it and income adds to it
+- **Daily Savings** section: add a saving amount + date + note, see
+  **Total Savings** prominently (also on Overview), full history and delete.
+  Kept separate from expenses, the monthly limit and Udhaar. Adding a saving
+  deducts it from In Your Pocket (money kept aside); deleting an entry puts
+  it back. Pocket = opening balance + income − expenses − total savings
+- **Udhaar** section: money you gave to someone / took from someone, with
+  person name, amount, date and note, mark returned or paid back, and
+  pending totals (kept separate from pocket/expenses)
 - CSV export
 - Owner-only Admin dashboard: total users, student/job counts, transaction
   totals, and a users table (name, email, account type, limit, joined date,
@@ -59,7 +69,9 @@ npm run preview    # preview the production build locally
 
 1. Create a free project at [supabase.com](https://supabase.com).
 2. In the Supabase dashboard, open **SQL Editor → New query**.
-3. Paste the contents of `supabase/migrations/001_init.sql` and click **Run**.
+3. Paste the contents of `supabase/migrations/001_init.sql` and click **Run**,
+   then do the same with `supabase/migrations/002_wallet_loans.sql`
+   (pocket opening balance + private `savings` and `loans` tables; safe to re-run).
    This creates the `profiles` and `transactions` tables, enables Row Level
    Security, adds the signup trigger, and installs the policies that keep each
    user's data private (admins can read user details and totals only).
@@ -172,6 +184,7 @@ expenso-live/
 ├── supabase/
 │   └── migrations/
 │       └── 001_init.sql     # tables, RLS policies, triggers
+│       └── 002_wallet_loans.sql  # pocket balance + daily savings + udhaar/loans
 ├── .env.example
 ├── vercel.json
 └── netlify.toml
