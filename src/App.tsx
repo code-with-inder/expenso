@@ -3,6 +3,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabase } from './lib/supabase';
 import {
   categoriesFor,
+  categoryMeta,
   type AccountType,
   type Loan,
   type LoanDirection,
@@ -757,19 +758,30 @@ function TransactionModal({
               <input type="date" value={date} onChange={(e) => setDate(e.target.value)} required />
             </label>
           </div>
-          <label>
-            Category
-            <select value={category} onChange={(e) => setCategory(e.target.value)}>
-              {categoriesFor(accountType, type).map((option) => (
-                <option key={option} value={option}>
-                  {option}
-                </option>
-              ))}
-              {initial && !categoriesFor(accountType, type).includes(initial.category) && (
-                <option value={initial.category}>{initial.category}</option>
-              )}
-            </select>
-          </label>
+          <div className="category-picker">
+            <span className="category-picker-label">Category</span>
+            <div className="category-chips" role="group" aria-label="Category">
+              {[...categoriesFor(accountType, type),
+                ...(initial && !categoriesFor(accountType, type).includes(initial.category) ? [initial.category] : []),
+              ].map((option) => {
+                const meta = categoryMeta(option);
+                const selected = category === option;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    className={`category-chip ${selected ? 'selected' : ''}`}
+                    style={selected ? { borderColor: meta.color, background: `${meta.color}1f` } : undefined}
+                    aria-pressed={selected}
+                    onClick={() => setCategory(option)}
+                  >
+                    <span className="cat-icon" style={{ background: `${meta.color}22` }} aria-hidden="true">{meta.icon}</span>
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <label>
             Note (optional)
             <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything you want to remember" />
@@ -870,7 +882,7 @@ function TransactionList({
       {transactions.map((tx) => (
         <li key={tx.id} className="tx-item">
           <div className="tx-main">
-            <span className={`tx-badge ${tx.type}`}>{tx.type === 'income' ? 'In' : 'Out'}</span>
+            <span className="tx-badge cat-badge" style={{ background: `${categoryMeta(tx.category).color}22` }} aria-hidden="true">{categoryMeta(tx.category).icon}</span>
             <div>
               <strong>{tx.title}</strong>
               <small>
@@ -913,6 +925,10 @@ function useInsights(transactions: Transaction[], period: Period, anchor: Date) 
     const monthRange = rangeFor('monthly', today);
     const monthTx = transactions.filter((tx) => inRange(tx, monthRange));
     const monthTotals = totalsFor(monthTx);
+    const monthCategories = categoryBreakdown(monthTx);
+    const monthLargest = monthTx
+      .filter((tx) => tx.type === 'expense')
+      .reduce<Transaction | null>((best, tx) => (!best || Number(tx.amount) > Number(best.amount) ? tx : best), null);
 
     const spendingCard = (p: Period) => {
       const r = rangeFor(p, today);
@@ -927,6 +943,10 @@ function useInsights(transactions: Transaction[], period: Period, anchor: Date) 
       topCategory: categories[0] ?? null,
       largest,
       monthTotals,
+      monthCategories,
+      monthTopCategory: monthCategories[0] ?? null,
+      monthLargest,
+      monthCount: monthTx.length,
       cards: {
         daily: spendingCard('daily'),
         weekly: spendingCard('weekly'),
@@ -973,6 +993,7 @@ function LimitCard({ profile, monthExpenses }: { profile: Profile; monthExpenses
               You have used {Math.round(percent)}% of your monthly limit.
             </p>
           ) : null}
+          <p className="muted limit-percent">{Math.round(percent)}% of your monthly budget used{remaining >= 0 ? ` · ${formatPKR(remaining)} left` : ` · ${formatPKR(-remaining)} over`}</p>
           <div className="limit-stats">
             <div>
               <small>Remaining</small>
@@ -1011,6 +1032,7 @@ interface PageProps {
   savingsError: string;
   reloadSavings: () => Promise<void>;
   onOpenSavings: () => void;
+  onOpenLoans: () => void;
   loans: Loan[];
   loansLoading: boolean;
   loansError: string;
@@ -1021,17 +1043,19 @@ function PocketCard(props: PageProps) {
   const all = totalsFor(props.transactions);
   const opening = Number(props.profile.opening_balance ?? 0);
   const totalSavings = props.savings.reduce((sum, saving) => sum + Number(saving.amount), 0);
-  // Pending udhaar affects the pocket: money you gave out is no longer with
-  // you, money you took is with you. Settled udhaar has no effect, so
-  // marking returned/paid back automatically reverses the pocket change.
+  // Udhaar rule (user's correction): money you GAVE as udhaar never deducts
+  // from the pocket (pending or returned — zero effect). Money you TOOK as
+  // udhaar adds to the pocket while pending; marking it paid back/settled
+  // removes that addition, so the pocket drops by that amount.
   const pendingLent = props.loans
     .filter((loan) => loan.direction === 'lent' && loan.status === 'pending')
     .reduce((sum, loan) => sum + Number(loan.amount), 0);
   const pendingBorrowed = props.loans
     .filter((loan) => loan.direction === 'borrowed' && loan.status === 'pending')
     .reduce((sum, loan) => sum + Number(loan.amount), 0);
-  // Money kept aside as savings is also no longer in the pocket.
-  const pocket = opening + all.balance - totalSavings - pendingLent + pendingBorrowed;
+  // Money kept aside as savings is no longer in the pocket.
+  const pocketBase = opening + all.balance;
+  const pocket = pocketBase + pendingBorrowed - totalSavings;
   const [editing, setEditing] = useState(false);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1048,12 +1072,13 @@ function PocketCard(props: PageProps) {
     setBusy(true);
     setError('');
     // Store an opening balance so pocket = opening + income - expenses
-    // - total savings - pending udhaar given + pending udhaar taken equals
-    // exactly what the user says they have now. Later expenses, savings and
-    // udhaar given deduct; income and udhaar taken add.
+    // - total savings + pending udhaar taken equals exactly what the user
+    // says they have now. Udhaar given never affects the pocket; later
+    // expenses and savings deduct, income and udhaar taken add, and paying
+    // back taken udhaar removes its addition.
     const { data, error: updateError } = await supabase
       .from('profiles')
-      .update({ opening_balance: desired - all.balance + totalSavings + pendingLent - pendingBorrowed })
+      .update({ opening_balance: desired - all.balance + totalSavings - pendingBorrowed })
       .eq('id', props.profile.id)
       .select()
       .single();
@@ -1077,11 +1102,33 @@ function PocketCard(props: PageProps) {
         <small>In Your Pocket</small>
         <strong className={pocket < 0 ? 'text-red' : ''}>{formatPKR(pocket)}</strong>
         <span className="muted">
-          Expenses and Daily Savings you keep aside deduct from this automatically, and income adds to it. Pending
-          udhaar also counts: money you gave deducts from your pocket, money you took adds to it, and marking it
-          returned or paid back reverses that. Total income {formatPKR(all.income)} · total expenses{' '}
-          {formatPKR(all.expenses)} · savings kept aside {formatPKR(totalSavings)} · pending udhaar given{' '}
-          {formatPKR(pendingLent)} · pending udhaar taken {formatPKR(pendingBorrowed)}
+          Expenses deduct from this automatically and income adds to it. Udhaar you gave never deducts from your
+          pocket. Udhaar you took adds to it while pending, and paying it back removes that addition.
+        </span>
+        <ul className="pocket-breakdown" aria-label="Pocket breakdown">
+          <li>
+            <span>Pocket before savings and udhaar taken</span>
+            <strong>{formatPKR(pocketBase)}</strong>
+          </li>
+          <li>
+            <span>Plus pending udhaar taken</span>
+            <strong>+ {formatPKR(pendingBorrowed)}</strong>
+          </li>
+          <li>
+            <span>Minus Total Savings kept aside</span>
+            <strong>− {formatPKR(totalSavings)}</strong>
+          </li>
+          <li>
+            <span>Udhaar given — does not deduct from pocket</span>
+            <strong>{formatPKR(pendingLent)}</strong>
+          </li>
+          <li className="pocket-breakdown-total">
+            <span>= In Your Pocket</span>
+            <strong>{formatPKR(pocket)}</strong>
+          </li>
+        </ul>
+        <span className="muted">
+          Total income {formatPKR(all.income)} · total expenses {formatPKR(all.expenses)}
         </span>
       </div>
       {editing ? (
@@ -1190,6 +1237,7 @@ function DailyExpenses({
             <ul className="daily-list">
               {group.items.map((tx) => (
                 <li key={tx.id} className="daily-item">
+                  <span className="cat-icon daily-cat-icon" style={{ background: `${categoryMeta(tx.category).color}22` }} aria-hidden="true">{categoryMeta(tx.category).icon}</span>
                   <div className="daily-item-main">
                     <strong>{tx.title}</strong>
                     <small>
@@ -1243,6 +1291,13 @@ function OverviewPage(props: PageProps) {
 
       <PocketCard {...props} />
 
+      <nav className="quick-actions" aria-label="Quick actions">
+        <button className="quick-action" onClick={() => props.onAdd('expense')}><span aria-hidden="true">➖</span>Expense</button>
+        <button className="quick-action" onClick={() => props.onAdd('income')}><span aria-hidden="true">➕</span>Income</button>
+        <button className="quick-action" onClick={props.onOpenSavings}><span aria-hidden="true">🐷</span>Saving</button>
+        <button className="quick-action" onClick={props.onOpenLoans}><span aria-hidden="true">🤝</span>Udhaar</button>
+      </nav>
+
       <section className="card savings-summary-card" aria-label="Total savings">
         <div className="savings-summary-main">
           <small>Total Savings</small>
@@ -1256,6 +1311,8 @@ function OverviewPage(props: PageProps) {
           + Add daily saving
         </button>
       </section>
+
+      <SavingsGoalCard profileId={props.profile.id} totalSavings={props.savings.reduce((sum, saving) => sum + Number(saving.amount), 0)} />
 
       <PeriodSelector period={props.period} setPeriod={props.setPeriod} anchor={props.anchor} setAnchor={props.setAnchor} />
 
@@ -1317,16 +1374,36 @@ function OverviewPage(props: PageProps) {
             </button>
           </div>
         ) : (
+          <>
           <div className="insight-grid">
             <div>
               <small>Top spending category</small>
-              <strong>{insights.topCategory ? `${insights.topCategory.category} · ${formatPKR(insights.topCategory.amount)}` : '—'}</strong>
+              <strong>{insights.topCategory ? `${categoryMeta(insights.topCategory.category).icon} ${insights.topCategory.category} · ${formatPKR(insights.topCategory.amount)}` : '—'}</strong>
             </div>
             <div>
               <small>Largest expense</small>
               <strong>{insights.largest ? `${insights.largest.title} · ${formatPKR(Number(insights.largest.amount))}` : '—'}</strong>
             </div>
+            <div>
+              <small>This month</small>
+              <strong>{formatPKR(insights.monthTotals.expenses)} spent · {formatPKR(insights.monthTotals.income)} in</strong>
+            </div>
+            <div>
+              <small>This month balance · entries</small>
+              <strong>{formatPKR(insights.monthTotals.balance)} · {insights.monthCount}</strong>
+            </div>
           </div>
+          {insights.monthCategories.length > 0 && (
+            <div className="category-chips month-chips" aria-label="This month by category">
+              {insights.monthCategories.slice(0, 6).map((item) => (
+                <span key={item.category} className="category-chip static" style={{ borderColor: `${categoryMeta(item.category).color}66` }}>
+                  <span className="cat-icon" style={{ background: `${categoryMeta(item.category).color}22` }} aria-hidden="true">{categoryMeta(item.category).icon}</span>
+                  {item.category} · {formatPKR(item.amount)}
+                </span>
+              ))}
+            </div>
+          )}
+          </>
         )}
       </section>
 
@@ -1351,7 +1428,7 @@ function TransactionsPage(props: PageProps) {
     .filter((tx) => categoryFilter === 'all' || tx.category === categoryFilter)
     .filter((tx) => {
       const q = search.trim().toLowerCase();
-      return !q || `${tx.title} ${tx.category} ${tx.note ?? ''}`.toLowerCase().includes(q);
+      return !q || `${tx.title} ${tx.category} ${tx.note ?? ''} ${tx.amount} ${tx.transaction_date}`.toLowerCase().includes(q);
     })
     .sort((a, b) => b.transaction_date.localeCompare(a.transaction_date) || b.created_at.localeCompare(a.created_at));
 
@@ -1370,6 +1447,13 @@ function TransactionsPage(props: PageProps) {
           >
             Export CSV
           </button>
+          <button
+            className="btn btn-outline"
+            disabled={props.transactions.length === 0}
+            onClick={() => downloadCSV([...props.transactions].sort((a, b) => a.transaction_date.localeCompare(b.transaction_date)), `expenso-backup-${toISODate(new Date())}.csv`)}
+          >
+            ⬇ Backup all
+          </button>
           <button className="btn btn-primary" onClick={() => props.onAdd('expense')}>
             + Add expense
           </button>
@@ -1381,7 +1465,7 @@ function TransactionsPage(props: PageProps) {
       <div className="filters card">
         <input
           type="search"
-          placeholder="Search title, category or note…"
+          placeholder="Quick lookup: title, category, amount or date…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           aria-label="Search transactions"
@@ -1401,6 +1485,9 @@ function TransactionsPage(props: PageProps) {
         </select>
       </div>
 
+      <p className="muted search-summary" role="status">
+        {filtered.length} {filtered.length === 1 ? 'entry' : 'entries'} · income {formatPKR(totalsFor(filtered).income)} · expenses {formatPKR(totalsFor(filtered).expenses)}
+      </p>
       <section className="card">
         <TransactionList
           transactions={filtered}
@@ -1477,6 +1564,78 @@ function AnalyticsPage(props: PageProps) {
         </section>
       </div>
     </>
+  );
+}
+
+
+/** Savings goal stored on this device only (localStorage, per user id) —
+ *  no database migration needed. Progress comes from Total Savings. */
+function SavingsGoalCard({ profileId, totalSavings }: { profileId: string; totalSavings: number }) {
+  const storageKey = `expenso-savings-goal-${profileId}`;
+  const [goal, setGoal] = useState<{ name: string; target: number } | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { name?: string; target?: number };
+      return parsed.target && parsed.target > 0 ? { name: parsed.name || 'Savings goal', target: parsed.target } : null;
+    } catch { return null; }
+  });
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [target, setTarget] = useState('');
+  const [error, setError] = useState('');
+
+  function saveGoal(event: FormEvent) {
+    event.preventDefault();
+    const value = Number(target);
+    if (!Number.isFinite(value) || value <= 0) { setError('Enter a goal amount greater than 0.'); return; }
+    const next = { name: name.trim() || 'Savings goal', target: value };
+    try { window.localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* private mode */ }
+    setGoal(next); setEditing(false); setError('');
+  }
+  function deleteGoal() {
+    if (!window.confirm('Delete this savings goal? Your savings entries will not change.')) return;
+    try { window.localStorage.removeItem(storageKey); } catch { /* ignore */ }
+    setGoal(null); setEditing(false);
+  }
+  const percent = goal ? Math.min(100, Math.round((totalSavings / goal.target) * 100)) : 0;
+  const reached = Boolean(goal && totalSavings >= goal.target);
+  return (
+    <section className="card goal-card" aria-label="Savings goal">
+      <div className="card-header">
+        <h3>🎯 Savings goal</h3>
+        {goal && !editing && (
+          <span className="goal-actions">
+            <button type="button" className="link-button" onClick={() => { setName(goal.name); setTarget(String(goal.target)); setEditing(true); }}>Change goal</button>
+            <button type="button" className="link-button danger" onClick={deleteGoal}>Delete</button>
+          </span>
+        )}
+      </div>
+      {goal && !editing ? (
+        <>
+          <div className="goal-row"><strong>{goal.name}</strong><span className="muted">{formatPKR(totalSavings)} of {formatPKR(goal.target)} · {percent}%</span></div>
+          <div className="progress-track" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-label="Savings goal progress">
+            <div className="progress-fill goal-fill" style={{ width: `${percent}%` }} />
+          </div>
+          <p className={reached ? 'goal-reached' : 'muted'}>{reached ? 'Goal reached — mubarak ho! 🎉' : `${formatPKR(goal.target - totalSavings)} more to reach your goal.`}</p>
+        </>
+      ) : editing ? (
+        <form onSubmit={saveGoal} className="form goal-form">
+          <label>Goal name (optional)<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. New phone, semester fees" /></label>
+          <label>Target amount (PKR)<input type="number" min="1" step="1" inputMode="numeric" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="e.g. 20000" required autoFocus /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="pocket-actions">
+            <button className="btn btn-primary">Save goal</button>
+            <button type="button" className="btn btn-outline" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </form>
+      ) : (
+        <div className="goal-empty">
+          <p className="muted">Set a target — like a new phone or semester fees — and Expenso will show your progress from your Total Savings.</p>
+          <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>Set savings goal</button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -1577,6 +1736,8 @@ function SavingsPage({
           </span>
         </div>
       </section>
+
+      <SavingsGoalCard profileId={profile.id} totalSavings={totalSavings} />
 
       <section className="card">
         <div className="card-header">
@@ -1733,7 +1894,11 @@ function LoansPage({
     if (
       !window.confirm(
         `Delete this udhaar record for ${loan.person_name} (${formatPKR(Number(loan.amount))})?${
-          loan.status === 'pending' ? ' Its effect on In Your Pocket will also be removed.' : ''
+          loan.status === 'pending' && loan.direction === 'borrowed'
+            ? ' This amount was added to In Your Pocket, so deleting it will remove that addition.'
+            : loan.status === 'pending'
+              ? ' Udhaar you gave does not affect In Your Pocket, so your pocket will not change.'
+              : ''
         }`,
       )
     )
@@ -1749,9 +1914,10 @@ function LoansPage({
         <div>
           <h2>Udhaar</h2>
           <p className="muted">
-            Money you gave to someone, and money you took from someone. Pending udhaar affects In Your Pocket: money
-            you gave deducts from your pocket, money you took adds to it. Marking it returned or paid back reverses
-            that, so your pocket goes back to normal. Udhaar is not counted as an expense or income.
+            Money you gave to someone, and money you took from someone. Udhaar you gave never deducts from In Your
+            Pocket — not when you give it, and not when it is returned. Udhaar you took adds to your pocket while it
+            is pending; marking it paid back removes that addition, so your pocket goes down by that amount. Udhaar
+            is not counted as an expense or income.
           </p>
         </div>
       </div>
@@ -2156,7 +2322,7 @@ function AppShell({
   }, [profile.id]);
 
   // Loans live at App level (like savings) so Overview's In Your Pocket can
-  // include pending udhaar: given deducts, taken adds, settled is neutral.
+  // include pending udhaar taken (adds). Udhaar given has zero pocket effect.
   const reloadLoans = useCallback(async () => {
     if (!supabase) {
       setLoansLoading(false);
@@ -2188,14 +2354,14 @@ function AppShell({
     void reloadLoans();
   }, [reloadSavings, reloadLoans]);
 
-  const nav: { value: Page; label: string }[] = [
-    { value: 'overview', label: 'Overview' },
-    { value: 'transactions', label: 'Transactions' },
-    { value: 'analytics', label: 'Analytics' },
-    { value: 'savings', label: 'Savings' },
-    { value: 'loans', label: 'Udhaar' },
-    { value: 'settings', label: 'Settings' },
-    ...(profile.role === 'admin' ? [{ value: 'admin' as Page, label: 'Admin' }] : []),
+  const nav: { value: Page; label: string; icon: string }[] = [
+    { value: 'overview', label: 'Overview', icon: '🏠' },
+    { value: 'transactions', label: 'History', icon: '🧾' },
+    { value: 'analytics', label: 'Analytics', icon: '📊' },
+    { value: 'savings', label: 'Savings', icon: '🐷' },
+    { value: 'loans', label: 'Udhaar', icon: '🤝' },
+    { value: 'settings', label: 'Settings', icon: '⚙️' },
+    ...(profile.role === 'admin' ? [{ value: 'admin' as Page, label: 'Admin', icon: '🛡️' }] : []),
   ];
 
   async function saveTransaction(values: TransactionValues) {
@@ -2235,6 +2401,7 @@ function AppShell({
     savingsError,
     reloadSavings,
     onOpenSavings: () => setPage('savings'),
+    onOpenLoans: () => setPage('loans'),
     loans,
     loansLoading,
     loansError,
@@ -2252,7 +2419,7 @@ function AppShell({
         <nav aria-label="App">
           {nav.map((item) => (
             <button key={item.value} className={page === item.value ? 'nav-item active' : 'nav-item'} onClick={() => setPage(item.value)}>
-              {item.label}
+              <span aria-hidden="true">{item.icon}</span> {item.value === 'transactions' ? 'Transactions' : item.label}
             </button>
           ))}
         </nav>
@@ -2263,6 +2430,11 @@ function AppShell({
           Sign out
         </button>
       </aside>
+
+      <header className="mobile-topbar">
+        <Logo />
+        <button className="icon-button mobile-settings" aria-label="Settings" onClick={() => setPage('settings')}>⚙️</button>
+      </header>
 
       <main className="app-main">
         {actionError && (
@@ -2298,19 +2470,21 @@ function AppShell({
       </main>
 
       <nav className="bottom-nav" aria-label="App">
-        {nav.map((item) => (
-          <button key={item.value} className={page === item.value ? 'active' : ''} onClick={() => setPage(item.value)}>
-            {item.label}
+        {nav.filter((item) => item.value !== 'settings' && item.value !== 'admin').map((item) => (
+          <button key={item.value} className={page === item.value ? 'active' : ''} aria-current={page === item.value ? 'page' : undefined} onClick={() => setPage(item.value)}>
+            <span className="bottom-nav-icon" aria-hidden="true">{item.icon}</span>
+            <span>{item.label}</span>
           </button>
         ))}
       </nav>
 
       <button
         className="fab"
-        aria-label="Add expense"
+        aria-label="Quick add expense"
+        title="Quick add expense"
         onClick={() => setModal({ editing: null, defaultType: 'expense' })}
       >
-        +
+        <span className="fab-plus" aria-hidden="true">+</span><span className="fab-label">Quick Add</span>
       </button>
 
       {modal && (

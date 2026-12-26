@@ -1370,3 +1370,81 @@ th {
   .daily-item { gap: 0.7rem; padding: 0.55rem 0; }
   .daily-item .tx-side strong { white-space: nowrap; }
 }
+
+/* Pocket breakdown: makes the savings deduction (and udhaar-taken
+   addition) visible line by line inside the green Pocket card. */
+.pocket-breakdown {
+  list-style: none;
+  margin: 0.55rem 0 0.35rem;
+  padding: 0.65rem 0.8rem;
+  display: grid;
+  gap: 0.35rem;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 12px;
+  font-size: 0.92rem;
+}
+.pocket-breakdown li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+.pocket-breakdown li span { opacity: 0.92; }
+.pocket-breakdown li strong { font-size: 1rem; white-space: nowrap; }
+.pocket-breakdown-total {
+  border-top: 1px solid rgba(255, 255, 255, 0.35);
+  padding-top: 0.4rem;
+  font-weight: 700;
+}
+
+/* ---- Smart-budget-style app upgrade (Expenso's own branding) ---- */
+.card { border-radius: 20px; box-shadow: 0 6px 22px rgba(23,76,58,.07); }
+.cat-icon { display:inline-grid; place-items:center; width:30px; height:30px; border-radius:10px; font-size:1rem; flex:none; }
+.cat-badge { font-size:1.15rem; }
+.category-picker { display:grid; gap:.5rem; }
+.category-picker-label { font-weight:650; }
+.category-chips { display:flex; flex-wrap:wrap; gap:.5rem; }
+.category-chip { display:inline-flex; align-items:center; gap:.45rem; border:1.5px solid var(--border); background:var(--paper); color:var(--charcoal); border-radius:999px; padding:.35rem .8rem .35rem .4rem; font-weight:650; font-size:.92rem; }
+.category-chip.selected { box-shadow:0 3px 10px rgba(23,76,58,.15); }
+.category-chip.static { cursor:default; }
+.month-chips { margin-top:1rem; }
+.daily-item-main { flex:1; }
+.daily-cat-icon { align-self:center; }
+.quick-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:.8rem; }
+.quick-action { display:grid; justify-items:center; gap:.25rem; padding:.9rem .4rem; border:1.5px solid var(--border); border-radius:18px; background:var(--paper); font-weight:750; color:var(--forest-dark); box-shadow:0 4px 14px rgba(23,76,58,.06); }
+.quick-action span { font-size:1.35rem; }
+.quick-action:hover { border-color:var(--green); }
+.goal-card { background:linear-gradient(135deg,#fff8ec,var(--sage-soft)); }
+.goal-row { display:flex; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:.6rem; }
+.goal-fill { background:linear-gradient(90deg,var(--green),#c99a3c); }
+.goal-reached { color:var(--green); font-weight:800; margin:.6rem 0 0; }
+.goal-card .muted { margin:.6rem 0 0; }
+.goal-actions { display:flex; gap:.9rem; }
+.goal-empty { display:grid; gap:.8rem; justify-items:start; }
+.goal-empty p { margin:0; }
+.limit-percent { margin:.55rem 0 0; font-weight:650; }
+.search-summary { margin:0; font-weight:650; }
+.mobile-topbar { display:none; }
+.spending-card:nth-child(1){background:#fdf0e4}.spending-card:nth-child(2){background:#e8f1f6}
+.spending-card:nth-child(3){background:#f3eaf7}.spending-card:nth-child(4){background:#fdf6dd}
+.spending-card.selected { background:var(--paper); }
+.fab { display:inline-flex; align-items:center; gap:.45rem; position:fixed; right:1.4rem; bottom:1.4rem; z-index:41;
+  border:none; border-radius:999px; padding:.85rem 1.35rem; background:var(--forest); color:#fff;
+  font-weight:800; font-size:1rem; box-shadow:0 12px 28px rgba(15,56,42,.35); }
+.fab:hover { background:var(--green); }
+.fab-plus { font-size:1.5rem; line-height:1; }
+@media (max-width:820px){
+  .mobile-topbar{ display:flex; justify-content:space-between; align-items:center; padding:.8rem 1rem .2rem; }
+  .mobile-settings{ font-size:1.25rem; background:var(--paper); border:1px solid var(--border); border-radius:12px; width:42px; height:42px; }
+  .app-main{ padding-top:.6rem; }
+  .bottom-nav{ overflow:visible; }
+  .bottom-nav button{ display:grid; justify-items:center; gap:1px; font-size:.72rem; padding:.45rem .1rem; }
+  .bottom-nav-icon{ font-size:1.25rem; line-height:1.15; }
+  .fab{ right:1.1rem; bottom:5.4rem; width:60px; height:60px; padding:0; justify-content:center; border-radius:50%; }
+  .fab-label{ display:none; } .fab-plus{ font-size:2rem; }
+  .modal-backdrop{ align-items:end; padding:0; }
+  .modal{ width:100%; border-radius:22px 22px 0 0; max-height:94vh; }
+  .quick-actions{ gap:.55rem; } .quick-action{ padding:.75rem .2rem; font-size:.9rem; }
+  .pocket-card{ border-radius:24px; }
+}
