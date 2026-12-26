@@ -1,5 +1,6 @@
 import type { Bucket } from '../lib/utils';
 import { formatPKR } from '../lib/utils';
+import { categoryMeta } from '../lib/types';
 
 const GREEN = '#1d6a4f';
 const CLAY = '#b4663f';
@@ -102,14 +103,13 @@ export function CategoryBreakdown({ items }: { items: { category: string; amount
   }
   const total = items.reduce((sum, item) => sum + item.amount, 0);
   const max = Math.max(...items.map((item) => item.amount));
-  const colours = ['#1d6a4f', '#b4663f', '#7a9b76', '#c99a3c', '#5b7f6e', '#a85751', '#8a7f5c', '#46685a', '#c47b58', '#6b8f71'];
 
   return (
     <ul className="category-list">
-      {items.map((item, i) => (
+      {items.map((item) => (
         <li key={item.category}>
           <div className="category-row">
-            <span>{item.category}</span>
+            <span><span className="cat-icon" style={{ background: `${categoryMeta(item.category).color}22` }} aria-hidden="true">{categoryMeta(item.category).icon}</span> {item.category}</span>
             <span className="category-amount">
               {formatPKR(item.amount)} · {total > 0 ? Math.round((item.amount / total) * 100) : 0}%
             </span>
@@ -117,7 +117,7 @@ export function CategoryBreakdown({ items }: { items: { category: string; amount
           <div className="category-track">
             <div
               className="category-fill"
-              style={{ width: `${(item.amount / max) * 100}%`, background: colours[i % colours.length] }}
+              style={{ width: `${(item.amount / max) * 100}%`, background: categoryMeta(item.category).color }}
             />
           </div>
         </li>
