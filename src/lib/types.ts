@@ -12,7 +12,7 @@ export interface Profile {
   email: string;
   account_type: AccountType;
   monthly_limit: number;
-  /** Pocket = opening_balance + all income - all expenses - total savings kept aside. */
+  /** Pocket = opening_balance + income - expenses - total savings + pending udhaar taken. Udhaar given has zero pocket effect. */
   opening_balance?: number;
   role: Role;
   created_at: string;
@@ -90,4 +90,36 @@ export function categoriesFor(accountType: AccountType, type: TransactionType): 
     return accountType === 'student' ? STUDENT_INCOME_CATEGORIES : JOB_INCOME_CATEGORIES;
   }
   return accountType === 'student' ? STUDENT_EXPENSE_CATEGORIES : JOB_EXPENSE_CATEGORIES;
+}
+
+/** Colour + icon for every category, Smart-Budget-style chips/badges.
+ *  Expenso's own palette (forest/clay/amber family), no copied assets. */
+export interface CategoryMeta { icon: string; color: string }
+export const CATEGORY_META: Record<string, CategoryMeta> = {
+  Food: { icon: '🍔', color: '#b4663f' },
+  Groceries: { icon: '🛒', color: '#7a9b3a' },
+  Transport: { icon: '🚌', color: '#2e7d9b' },
+  'Transport / Fuel': { icon: '⛽', color: '#2e7d9b' },
+  'University Fees': { icon: '🎓', color: '#5b5ea6' },
+  'Books & Stationery': { icon: '📚', color: '#8a6d3b' },
+  'Hostel / Rent': { icon: '🏠', color: '#a85751' },
+  Rent: { icon: '🏠', color: '#a85751' },
+  'Mobile & Internet': { icon: '📱', color: '#46685a' },
+  Shopping: { icon: '🛍️', color: '#c2517d' },
+  Entertainment: { icon: '🎬', color: '#7d5ba6' },
+  Health: { icon: '💊', color: '#b3261e' },
+  'Bills & Utilities': { icon: '💡', color: '#c99a3c' },
+  Family: { icon: '👨‍👩‍👧', color: '#1d6a4f' },
+  'Pocket Money': { icon: '👛', color: '#1d6a4f' },
+  'Part-time Work': { icon: '🧑‍💻', color: '#2e7d9b' },
+  Scholarship: { icon: '🏅', color: '#c99a3c' },
+  Salary: { icon: '💼', color: '#1d6a4f' },
+  Freelance: { icon: '🧑‍💻', color: '#2e7d9b' },
+  Bonus: { icon: '🎁', color: '#c2517d' },
+  Business: { icon: '🏪', color: '#5b5ea6' },
+  Gift: { icon: '🎁', color: '#c2517d' },
+  Other: { icon: '•', color: '#6b8f71' },
+};
+export function categoryMeta(category: string): CategoryMeta {
+  return CATEGORY_META[category] ?? { icon: '•', color: '#6b8f71' };
 }
